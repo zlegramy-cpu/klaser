@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Połączenie konta bota</title>
+<style>
+:root { color-scheme:dark; }
+* { box-sizing:border-box; }
+body { margin:0; background:#1a1620; color:#f3eee6; font:17px/1.55 system-ui, "Segoe UI", sans-serif; padding:32px 18px 60px; }
+main { max-width:640px; margin:0 auto; }
+h1 { font-size:30px; line-height:1.15; margin:0 0 8px; }
+h2 { font-size:19px; margin:30px 0 6px; }
+p { margin:6px 0 12px; }
+label { display:block; font-weight:700; margin:12px 0 5px; }
+input { width:100%; font:16px ui-monospace, Consolas, monospace; padding:12px; border-radius:8px; border:2px solid #6a5f7a; background:#0f0c14; color:#fff; }
+button { font:700 17px system-ui, sans-serif; min-height:48px; padding:10px 20px; margin:12px 8px 0 0; border:0; border-radius:8px; background:#ffd65c; color:#2b1a00; cursor:pointer; }
+button:hover { background:#ffe69a; }
+:focus-visible { outline:3px solid #ffd65c; outline-offset:3px; }
+.warn { border:2px solid #ff6b6b; border-radius:8px; padding:12px 14px; background:#3a1620; }
+.ok { font-weight:700; color:#9af0b8; }
+[hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Połączenie konta bota</h1>
+  <p class="warn"><b>Nie otwieraj tej strony na streamie.</b> Token, który tu dostaniesz, działa jak hasło do pisania z konta bota.</p>
+
+  <section id="start">
+    <h2>1. Adres do wpisania w Twitch Developers</h2>
+    <p>Wklej go w polu „OAuth Redirect URLs” przy tworzeniu aplikacji. Musi się zgadzać co do znaku.</p>
+    <label for="redir">Adres przekierowania</label>
+    <input id="redir" readonly>
+    <button id="copyRedir">Kopiuj adres</button>
+    <h2>2. Połącz konto</h2>
+    <p>Wklej Client ID utworzonej aplikacji. W tej przeglądarce zaloguj się na Twitchu na <b>konto bota</b>, a nie na swoje.</p>
+    <label for="cid">Client ID</label>
+    <input id="cid" autocomplete="off" spellcheck="false">
+    <button id="go">Połącz konto bota</button>
+    <p id="err" class="warn" hidden></p>
+  </section>
+
+  <section id="done" hidden>
+    <h2>Gotowe, oto token bota</h2>
+    <p id="info" class="ok"></p>
+    <label for="tok">Token (ukryty)</label>
+    <input id="tok" type="password" readonly>
+    <button id="copyTok">Kopiuj token</button>
+    <p>Wklej go w pliku <b>ustawienia.js</b> w polu <b>botToken</b>, między cudzysłowami. Potem odśwież źródło w OBS i zamknij tę kartę.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id), here = location.origin + location.pathname;
+$("redir").value = here;
+try { $("cid").value = localStorage.getItem("klaserClientId") || ""; } catch (e) {}
+async function copy(el, btn) {
+  try { await navigator.clipboard.writeText(el.value); } catch (e) { const t = el.type; el.type = "text"; el.select(); document.execCommand("copy"); el.type = t; }
+  const o = btn.textContent; btn.textContent = "Skopiowano"; setTimeout(() => btn.textContent = o, 1800);
+}
+$("copyRedir").onclick = () => copy($("redir"), $("copyRedir"));
+$("copyTok").onclick = () => copy($("tok"), $("copyTok"));
+function fail(t) { $("err").textContent = t; $("err").hidden = false; }
+$("go").onclick = () => {
+  const id = $("cid").value.trim(); if (!/^[a-z0-9]{20,40}$/i.test(id)) return fail("To nie wygląda na Client ID. Skopiuj go jeszcze raz ze strony aplikacji.");
+  const st = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
+  try { localStorage.setItem("klaserClientId", id); sessionStorage.setItem("klaserState", st); } catch (e) {}
+  location.href = "https://id.twitch.tv/oauth2/authorize?" + new URLSearchParams({ response_type: "token", client_id: id, redirect_uri: here, scope: "chat:read chat:edit", force_verify: "true", state: st });
+};
+const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search), tk = h.get("access_token");
+if (tk || q.get("error")) history.replaceState(null, "", here);              // token nie zostaje w pasku adresu ani w historii
+if (q.get("error")) fail("Twitch nie połączył konta: " + (q.get("error_description") || q.get("error")));
+if (tk) {
+  let st = ""; try { st = sessionStorage.getItem("klaserState"); sessionStorage.removeItem("klaserState"); } catch (e) {}
+  if (!st || st !== h.get("state")) fail("Połączenie przerwane ze względów bezpieczeństwa. Kliknij „Połącz konto bota” jeszcze raz.");
+  else {
+    $("start").hidden = true; $("done").hidden = false; $("tok").value = tk; $("info").textContent = "Konto połączone.";
+    // sprawdzenie, które konto i do kiedy; jeśli się nie uda, token i tak jest dobry
+    fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: "OAuth " + tk } }).then(r => r.json()).then(v => {
+      if (!v.login) return; const d = v.expires_in ? new Date(Date.now() + v.expires_in * 1000).toLocaleDateString("pl-PL", { day: "numeric", month: "long", year: "numeric" }) : "";
+      $("info").textContent = `Połączone konto: ${v.login}.` + (d ? ` Token działa do ${d}.` : "") + ` W polu botName wpisz: ${v.login}`;
+    }).catch(() => {});
+  }
+}
+</script>
+</body>
+</html>
